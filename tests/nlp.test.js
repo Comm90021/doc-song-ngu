@@ -19,7 +19,7 @@ test('Tokens preserve every character',()=>{
   for(const [fn,s] of [[s=>analyzeJa(s,tk),'政治 3日。'],[s=>analyzeZh(s,{tag,pinyin}),'我们 abc，学习。'],[analyzeKo,'“정치는 나라가!”'],[analyzeEn,"It's 3.14, yes."]]) assert.equal(fn(s).tokens.map(t=>t.s).join(''),s);
 });
 test('Furigana alignment',()=>{
-  for(const [s,r] of Object.entries({'食べる':'食:た','今日':'今日:きょう','取り組み':'取:と 組:く','人々':'人々:ひとびと','学んだ':'学:まな','3日':'日:にち'}))
+  for(const [s,r] of Object.entries({'食べる':'食:た','今日':'今日:きょう','取り組み':'取:と 組:く','人々':'人々:ひとびと','学んだ':'学:まな','3日':'日:にち','11月':'月:がつ'}))
     assert.equal(analyzeJa(s,tk).tokens.filter(t=>t.r).map(t=>t.s+':'+t.r).join(' '),r);
 });
 test('Contextual pinyin',()=>{

@@ -21,7 +21,9 @@ export function analyzeJa(text, tokenizer) {
     if (at > offset) tokens.push({s:text.slice(offset,at)});
     offset = at+s.length;
     if (t.pos === '記号' || !s.trim()) { tokens.push({s}); continue; }
-    const reading = t.reading && t.reading !== '*' && hira(t.reading);
+    let reading = t.reading && t.reading !== '*' && hira(t.reading);
+    // Ngày tháng "11月": kuromoji đọc 月 đứng rời là つき → sau chữ số phải là がつ.
+    if (s === '月' && reading === 'つき' && /[0-9０-９〇一二三四五六七八九十]$/.test(text.slice(0,at))) reading = 'がつ';
     const w = words.push({lemma:t.basic_form && t.basic_form !== '*' ? t.basic_form : s,pos:pos[t.pos] || 'x',...(reading && {reading})})-1;
     tokens.push(...align(s,reading,w));
   }

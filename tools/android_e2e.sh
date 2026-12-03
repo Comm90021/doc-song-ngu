@@ -8,6 +8,8 @@ adb shell getprop ro.build.version.release
 adb shell dumpsys package com.google.android.webview | grep -m1 versionName || true
 adb install -r "$APK"
 adb shell am start -n app.docsongngu/.MainActivity
+# Lần mở đầu Android có thể dựng lại Activity một lần → chờ app ổn định rồi mới nối DevTools.
+sleep 12
 PID=""
 for i in $(seq 1 60); do
   PID=$(adb shell pidof app.docsongngu | tr -d '\r')

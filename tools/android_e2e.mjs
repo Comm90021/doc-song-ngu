@@ -8,28 +8,49 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const lines = [], say = (...a) => {const l = a.join(' '); console.log(l); lines.push(l);};
 if (typeof WebSocket === 'undefined') {say('FAIL: Node không có WebSocket'); process.exit(1);}
 
-let pages = [];
-for (let i = 0; i < 90; i++) {
-  try {pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); if (pages.some(p => p.type === 'page')) break;} catch {}
-  await sleep(1000);
-}
-const page = pages.find(p => p.type === 'page' && /localhost/.test(p.url)) || pages.find(p => p.type === 'page');
-if (!page) {say('FAIL: không thấy WebView', JSON.stringify(pages)); process.exit(1);}
-say('WebView:', page.url);
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => {ws.onopen = resolve; ws.onerror = reject;});
-let seq = 0;
+// Android có thể dựng lại Activity (trang nạp lại → mất target DevTools): tự nối lại; mỗi lệnh có hạn chờ.
+let ws = null, seq = 0, connecting = null;
 const waiting = new Map(), problems = [];
-ws.onmessage = e => {
+function onMessage(e) {
   const m = JSON.parse(e.data);
   if (m.id && waiting.has(m.id)) {waiting.get(m.id)(m); waiting.delete(m.id); return;}
   if (m.method === 'Runtime.exceptionThrown') {const d = m.params.exceptionDetails; problems.push('exception: ' + String(d.exception?.description || d.text).slice(0, 300));}
   if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type))
     problems.push('console.' + m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' ').slice(0, 300));
-};
-const send = (method, params = {}) => new Promise(r => {const id = ++seq; waiting.set(id, r); ws.send(JSON.stringify({id, method, params}));});
+}
+function call(sock, method, params = {}, timeout = 30000) {
+  return new Promise(resolve => {
+    const id = ++seq, timer = setTimeout(() => {waiting.delete(id); resolve({error: {message: 'timeout ' + method}});}, timeout);
+    waiting.set(id, m => {clearTimeout(timer); resolve(m);});
+    try {sock.send(JSON.stringify({id, method, params}));} catch (e) {clearTimeout(timer); waiting.delete(id); resolve({error: {message: e.message}});}
+  });
+}
+async function open() {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = pages.filter(p => p.type === 'page' && p.webSocketDebuggerUrl).sort((a, b) => /localhost/.test(b.url) - /localhost/.test(a.url))[0];
+      if (page) {
+        const sock = new WebSocket(page.webSocketDebuggerUrl);
+        await new Promise((resolve, reject) => {sock.onopen = resolve; sock.onerror = reject; setTimeout(() => reject(Error('open timeout')), 10000);});
+        sock.onmessage = onMessage;
+        sock.onclose = () => {if (ws === sock) {ws = null; say('  (mất kết nối WebView — nối lại)');}};
+        await call(sock, 'Runtime.enable');
+        ws = sock; say('  (nối WebView: ' + page.url + ')');
+        return;
+      }
+    } catch {}
+    await sleep(1000);
+  }
+  say('FAIL: không nối được WebView'); process.exit(1);
+}
+async function send(method, params = {}) {
+  if (!ws) await (connecting ||= open().finally(() => connecting = null));
+  return call(ws, method, params);
+}
 async function js(expression) {
   const r = await send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+  if (r.error) throw Error(r.error.message);
   if (r.result?.exceptionDetails) throw Error(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text);
   return r.result?.result?.value;
 }
@@ -52,7 +73,7 @@ const home = async () => {await js(`location.hash='/'`); await sleep(1500);};
 const chip = value => js(`document.querySelector('.chip[data-value="${value}"]')?.click()`);
 const cardText = lang => `(()=>{const s=document.querySelector('.suggestion');return s&&s.querySelector('.badge${lang ? '.' + lang : ''}')&&/Đọc ngay/.test(s.innerText)?s.innerText.replace(/\\s+/g,' ').slice(0,220):null})()`;
 
-await send('Runtime.enable');
+await send('Runtime.evaluate', {expression: '1'});
 const report = {started: new Date().toISOString(), langs: {}};
 
 // 1. Trang chủ: cập nhật kho → có bài đề xuất + dòng thống kê.
@@ -110,5 +131,5 @@ report.failed = failed;
 writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 2));
 writeFileSync(`${out}/log.txt`, lines.join('\n') + '\n\nproblems:\n' + problems.join('\n'));
 say('problems:', problems.length, '| failed:', failed.join(',') || 'none');
-ws.close();
+ws?.close();
 process.exit(failed.length ? 1 : 0);
